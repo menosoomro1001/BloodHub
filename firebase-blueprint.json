@@ -1,0 +1,1054 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile for unified Personal accounts (donor + requester) and Blood Bank accounts (including legacy role strings).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["personal", "blood_bank", "donor", "hospital", "requester"]
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$"
+        },
+        "bloodType": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "hospitalName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 140
+        },
+        "hospitalLocationAddress": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 220
+        },
+        "hospitalLatitude": {
+          "type": "number",
+          "description": "Latitude within Pakistan bounds (23.5 to 37.2)."
+        },
+        "hospitalLongitude": {
+          "type": "number",
+          "description": "Longitude within Pakistan bounds (60.8 to 77.9)."
+        },
+        "hospitalLocationPromptSeen": {
+          "type": "boolean"
+        },
+        "isAlsoDonor": {
+          "type": "boolean",
+          "description": "Legacy flag kept compatible for existing profiles; personal accounts always include donor & requester access."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Authenticated email address of the user for administrative visibility."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "fullName", "phoneNumber", "bloodType", "createdAt", "updatedAt"]
+    },
+    "BloodStockEntry": {
+      "title": "BloodStockEntry",
+      "description": "Single blood type unit stock, unit price, and exchange eligibility for a Blood Bank.",
+      "type": "object",
+      "properties": {
+        "units": {
+          "type": "integer"
+        },
+        "pricePerUnit": {
+          "type": "integer"
+        },
+        "exchangeAllowed": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["units", "pricePerUnit", "exchangeAllowed", "updatedAt"]
+    },
+    "BloodBank": {
+      "title": "BloodBank",
+      "description": "Verified Blood Bank public directory entry and live 8-type stock inventory.",
+      "type": "object",
+      "properties": {
+        "bankId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bankName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$"
+        },
+        "licenseNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "locationAddress": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 220
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        },
+        "geohash": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9a-z]+$"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "inventory": {
+          "type": "object",
+          "properties": {
+            "A+": { "$ref": "#/entities/BloodStockEntry" },
+            "A-": { "$ref": "#/entities/BloodStockEntry" },
+            "B+": { "$ref": "#/entities/BloodStockEntry" },
+            "B-": { "$ref": "#/entities/BloodStockEntry" },
+            "AB+": { "$ref": "#/entities/BloodStockEntry" },
+            "AB-": { "$ref": "#/entities/BloodStockEntry" },
+            "O+": { "$ref": "#/entities/BloodStockEntry" },
+            "O-": { "$ref": "#/entities/BloodStockEntry" }
+          },
+          "required": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "stockUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bankId",
+        "bankName",
+        "phoneNumber",
+        "locationAddress",
+        "latitude",
+        "longitude",
+        "geohash",
+        "verified",
+        "inventory",
+        "stockUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BloodOrder": {
+      "title": "BloodOrder",
+      "description": "Direct Buy reservation (2h pickup window) or Blood Exchange swap order placed with a verified Blood Bank.",
+      "type": "object",
+      "properties": {
+        "orderCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "receiptId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Globally unique human-readable receipt identifier generated for buy/sell/exchange transactions."
+        },
+        "orderType": {
+          "type": "string",
+          "enum": ["buy", "exchange"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["reserved", "pending_swap", "completed", "declined", "expired", "cancelled"]
+        },
+        "buyerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "buyerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "buyerPhone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$"
+        },
+        "buyerBloodType": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "bloodBankId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bloodBankName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "bloodBankPhone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$"
+        },
+        "bloodBankAddress": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 220
+        },
+        "bloodTypeRequested": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "units": {
+          "type": "integer"
+        },
+        "unitPrice": {
+          "type": "integer"
+        },
+        "totalPrice": {
+          "type": "integer"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "replacementDonorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "replacementDonorBloodType": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "isSelfReplacementDonor": {
+          "type": "boolean"
+        },
+        "crossMatchConfirmed": {
+          "type": "boolean"
+        },
+        "doctorSlipNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "declineReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "buyerRole": {
+          "type": "string",
+          "enum": ["personal", "blood_bank"]
+        },
+        "buyerStockSynced": {
+          "type": "boolean"
+        },
+        "buyerStockSyncedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderCode",
+        "orderType",
+        "status",
+        "buyerId",
+        "buyerName",
+        "buyerPhone",
+        "buyerBloodType",
+        "bloodBankId",
+        "bloodBankName",
+        "bloodBankPhone",
+        "bloodBankAddress",
+        "bloodTypeRequested",
+        "units",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BloodBankTransaction": {
+      "title": "BloodBankTransaction",
+      "description": "Direct Blood Bank counter or inter-bank Buy/Sell ledger entry with atomic inventory adjustment.",
+      "type": "object",
+      "properties": {
+        "txCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "receiptId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "Globally unique receipt identifier generated upon completing a direct buy or sell transaction."
+        },
+        "bankId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["buy", "sell"]
+        },
+        "counterpartyType": {
+          "type": "string",
+          "enum": ["walk_in", "blood_bank", "walk_in_donor"]
+        },
+        "counterpartyBankId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "counterpartyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "counterpartyPhone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$"
+        },
+        "settlementType": {
+          "type": "string",
+          "enum": ["cash", "exchange"]
+        },
+        "bloodType": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "units": {
+          "type": "integer"
+        },
+        "unitPrice": {
+          "type": "integer"
+        },
+        "totalPrice": {
+          "type": "integer"
+        },
+        "exchangeBloodType": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "exchangeUnits": {
+          "type": "integer"
+        },
+        "crossMatchConfirmed": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "donorCategory": {
+          "type": "string",
+          "enum": ["voluntary", "replacement"]
+        },
+        "replacementPatientName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 140
+        },
+        "donorCnic": {
+          "type": "string",
+          "minLength": 13,
+          "maxLength": 20,
+          "pattern": "^[0-9]{5}-[0-9]{7}-[0-9]$"
+        },
+        "donorAge": {
+          "type": "integer"
+        },
+        "donorWeightKg": {
+          "type": "number"
+        },
+        "donorHemoglobin": {
+          "type": "number"
+        },
+        "lastDonationWindow": {
+          "type": "string",
+          "enum": ["first_time", "90_plus_days"]
+        },
+        "bagBatchId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40,
+          "pattern": "^[A-Za-z0-9\\-_]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "txCode",
+        "bankId",
+        "direction",
+        "counterpartyType",
+        "counterpartyName",
+        "counterpartyPhone",
+        "settlementType",
+        "bloodType",
+        "units",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DonorCooldown": {
+      "title": "DonorCooldown",
+      "description": "90-day recovery cooldown record created atomically when a requester marks a donation completed.",
+      "type": "object",
+      "properties": {
+        "donorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cooldownUntil": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["donorId", "lastRequestId", "requesterId", "completedAt", "cooldownUntil", "updatedAt"]
+    },
+    "VerifiedHospital": {
+      "title": "VerifiedHospital",
+      "description": "Trusted admin-verified Blood Bank (or legacy hospital) directory entry.",
+      "type": "object",
+      "properties": {
+        "hospitalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "verifiedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "verifiedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "licenseNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["hospitalId", "hospitalName", "verifiedBy", "verifiedAt"]
+    },
+    "HospitalVerificationRequest": {
+      "title": "HospitalVerificationRequest",
+      "description": "Blood Bank (or legacy hospital) verification submission reviewed by an administrator.",
+      "type": "object",
+      "properties": {
+        "hospitalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "licenseNumber": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "applicantName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "applicantEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$"
+        },
+        "bloodType": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "hospitalLocationAddress": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 220
+        },
+        "hospitalLatitude": {
+          "type": "number",
+          "description": "Latitude within Pakistan bounds (23.5 to 37.2)."
+        },
+        "hospitalLongitude": {
+          "type": "number",
+          "description": "Longitude within Pakistan bounds (60.8 to 77.9)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["hospitalId", "hospitalName", "licenseNumber", "city", "status", "createdAt", "updatedAt"]
+    },
+    "BloodRequest": {
+      "title": "BloodRequest",
+      "description": "Live emergency blood ping broadcast by a Blood Bank or Personal account.",
+      "type": "object",
+      "properties": {
+        "requesterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "requesterRole": {
+          "type": "string",
+          "enum": ["personal", "blood_bank", "donor", "hospital", "requester"]
+        },
+        "isVerifiedHospital": {
+          "type": "boolean"
+        },
+        "bloodTypeNeeded": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "unitsRequired": {
+          "type": "integer"
+        },
+        "unitsRemaining": {
+          "type": "integer"
+        },
+        "unitsFulfilled": {
+          "type": "integer"
+        },
+        "urgencyLevel": {
+          "type": "string",
+          "enum": ["Critical", "Urgent", "Scheduled"]
+        },
+        "medicalReason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 500
+        },
+        "patientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "contactNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$"
+        },
+        "hospitalName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "locationAddress": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 220
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        },
+        "geohash": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[0-9a-z]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "fulfilled", "cancelled"]
+        },
+        "alertCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "arrivalNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "pledgedCount": {
+          "type": "integer"
+        },
+        "scheduledFor": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requesterId",
+        "requesterName",
+        "requesterRole",
+        "isVerifiedHospital",
+        "bloodTypeNeeded",
+        "unitsRequired",
+        "unitsRemaining",
+        "urgencyLevel",
+        "medicalReason",
+        "contactNumber",
+        "hospitalName",
+        "locationAddress",
+        "latitude",
+        "longitude",
+        "geohash",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BloodPledge": {
+      "title": "BloodPledge",
+      "description": "Donor pledge sharing name, phone number, and hand-off match code privately with the specific blood requester.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "donorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "donorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "donorPhone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30,
+          "pattern": "^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$"
+        },
+        "donorBloodType": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pledged", "on_the_way", "completed", "cancelled", "declined"]
+        },
+        "declineReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "matchCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "etaMinutes": {
+          "type": "integer"
+        },
+        "arrivingAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "preScreenConfirmed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requestId",
+        "requesterId",
+        "donorId",
+        "donorName",
+        "donorPhone",
+        "donorBloodType",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DonorPledgeMirror": {
+      "title": "DonorPledgeMirror",
+      "description": "Private donor-side index of pledged requests to avoid collectionGroup index requirements on Spark plan.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "donorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "bloodTypeNeeded": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pledged", "on_the_way", "completed", "cancelled", "declined"]
+        },
+        "declineReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "matchCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "alertCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "etaMinutes": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requestId", "donorId", "hospitalName", "bloodTypeNeeded", "status", "createdAt", "updatedAt"]
+    },
+    "DonorDeclinedRequest": {
+      "title": "DonorDeclinedRequest",
+      "description": "Private donor record of a declined blood request and its reason.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "donorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hospitalName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "bloodTypeNeeded": {
+          "type": "string",
+          "enum": ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "isCustomReason": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requestId", "donorId", "hospitalName", "bloodTypeNeeded", "reason", "createdAt", "updatedAt"]
+    },
+    "DonorActivePledge": {
+      "title": "DonorActivePledge",
+      "description": "Single-document lock enforcing that a donor can hold at most one active blood pledge at a time.",
+      "type": "object",
+      "properties": {
+        "donorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["donorId", "requestId", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Administrator marker document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["uid"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles containing PII such as phone numbers."
+    },
+    "/users/{donorId}/pledges/{requestId}": {
+      "schema": { "$ref": "#/entities/DonorPledgeMirror" },
+      "description": "Donor-side mirror of pledges for Spark-plan single-collection queries."
+    },
+    "/users/{donorId}/declines/{requestId}": {
+      "schema": { "$ref": "#/entities/DonorDeclinedRequest" },
+      "description": "Donor-side record of declined blood requests and their selected or custom reasons."
+    },
+    "/blood_banks/{bankId}": {
+      "schema": { "$ref": "#/entities/BloodBank" },
+      "description": "Verified Blood Bank public profiles and live 8-type stock inventory."
+    },
+    "/blood_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/BloodOrder" },
+      "description": "Direct Buy reservations (2-hour window) and Blood Exchange swap orders."
+    },
+    "/blood_bank_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/BloodBankTransaction" },
+      "description": "Direct Blood Bank counter and inter-bank Buy/Sell ledger entries with atomic inventory updates."
+    },
+    "/donor_cooldowns/{donorId}": {
+      "schema": { "$ref": "#/entities/DonorCooldown" },
+      "description": "90-day post-donation cooldown records readable by the donor and written atomically upon donation completion."
+    },
+    "/donor_active_pledges/{donorId}": {
+      "schema": { "$ref": "#/entities/DonorActivePledge" },
+      "description": "Single active pledge lock per donor enforcing one active blood donation pledge at a time."
+    },
+    "/verified_hospitals/{hospitalId}": {
+      "schema": { "$ref": "#/entities/VerifiedHospital" },
+      "description": "Admin-verified Blood Banks (and legacy verified hospitals)."
+    },
+    "/hospital_verification_requests/{hospitalId}": {
+      "schema": { "$ref": "#/entities/HospitalVerificationRequest" },
+      "description": "Pending and reviewed verification requests from Blood Bank accounts."
+    },
+    "/blood_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/BloodRequest" },
+      "description": "Live location-based emergency blood alerts with geohashes."
+    },
+    "/blood_requests/{requestId}/pledges/{donorId}": {
+      "schema": { "$ref": "#/entities/BloodPledge" },
+      "description": "Donor pledges visible only to the pledging donor and the specific requester."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator access records."
+    }
+  }
+}

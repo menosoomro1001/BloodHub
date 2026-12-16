@@ -1,0 +1,1250 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net (admin UID has read access across all documents/files)
+    match /{document=**} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // --- Global Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.uid == 'ZUIT81be6Tgsjh3c9d0uJqHfXG02' ||
+        (isVerifiedUser() && (
+          request.auth.token.email == 'menowork1@gmail.com' ||
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        ))
+      );
+    }
+
+    function isValidBloodType(bt) {
+      return bt is string && bt in ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+    }
+
+    function isValidPhone(phone) {
+      return phone is string
+        && phone.size() >= 6
+        && phone.size() <= 30
+        && phone.matches('^([+\\s\\-()]*[0-9]){6,}[+\\s\\-()]*$');
+    }
+
+    function isValidShortCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidReceiptId(receiptId) {
+      return receiptId is string && receiptId.size() >= 8 && receiptId.size() <= 32 && receiptId.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidPakistanLat(lat) {
+      return (lat is float || lat is int) && lat >= 23.5 && lat <= 37.2;
+    }
+
+    function isValidPakistanLng(lng) {
+      return (lng is float || lng is int) && lng >= 60.8 && lng <= 77.9;
+    }
+
+    function isBloodBankRoleValue(role) {
+      return role in ['blood_bank', 'hospital'];
+    }
+
+    function isPersonalRoleValue(role) {
+      return role in ['personal', 'donor', 'requester'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'role', 'fullName', 'phoneNumber', 'bloodType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'role', 'fullName', 'phoneNumber', 'bloodType', 'hospitalName',
+          'hospitalLocationAddress', 'hospitalLatitude', 'hospitalLongitude', 'hospitalLocationPromptSeen',
+          'isAlsoDonor', 'email', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.role in ['personal', 'blood_bank', 'donor', 'hospital', 'requester']
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && isValidPhone(data.phoneNumber)
+        && isValidBloodType(data.bloodType)
+        && (!('hospitalName' in data) || (data.hospitalName is string && data.hospitalName.size() <= 140))
+        && (!('hospitalLocationAddress' in data) || (data.hospitalLocationAddress is string && data.hospitalLocationAddress.size() <= 220))
+        && (!('hospitalLatitude' in data) || ((data.hospitalLatitude is float || data.hospitalLatitude is int) && data.hospitalLatitude >= -90 && data.hospitalLatitude <= 90))
+        && (!('hospitalLongitude' in data) || ((data.hospitalLongitude is float || data.hospitalLongitude is int) && data.hospitalLongitude >= -180 && data.hospitalLongitude <= 180))
+        && (!('hospitalLocationPromptSeen' in data) || data.hospitalLocationPromptSeen is bool)
+        && (!('isAlsoDonor' in data) || (data.isAlsoDonor is bool && (!isBloodBankRoleValue(data.role) || data.isAlsoDonor == false)))
+        && (!('email' in data) || (data.email is string && data.email.size() >= 3 && data.email.size() <= 254))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBloodStockEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['units', 'pricePerUnit', 'exchangeAllowed', 'updatedAt'])
+        && entry.keys().hasOnly(['units', 'pricePerUnit', 'exchangeAllowed', 'updatedAt'])
+        && (entry.units is int || entry.units is float) && entry.units >= 0 && entry.units <= 999
+        && (entry.pricePerUnit is int || entry.pricePerUnit is float) && entry.pricePerUnit >= 0 && entry.pricePerUnit <= 500000
+        && entry.exchangeAllowed is bool
+        && entry.updatedAt is timestamp;
+    }
+
+    function isValidInventory(inv) {
+      return inv is map
+        && inv.keys().hasAll(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'])
+        && inv.keys().hasOnly(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'])
+        && isValidBloodStockEntry(inv['A+'])
+        && isValidBloodStockEntry(inv['A-'])
+        && isValidBloodStockEntry(inv['B+'])
+        && isValidBloodStockEntry(inv['B-'])
+        && isValidBloodStockEntry(inv['AB+'])
+        && isValidBloodStockEntry(inv['AB-'])
+        && isValidBloodStockEntry(inv['O+'])
+        && isValidBloodStockEntry(inv['O-']);
+    }
+
+    function isValidBloodBank(data, bankId) {
+      return data.keys().hasAll([
+          'bankId', 'bankName', 'phoneNumber', 'locationAddress',
+          'latitude', 'longitude', 'geohash', 'verified',
+          'inventory', 'stockUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bankId', 'bankName', 'phoneNumber', 'licenseNumber', 'city',
+          'locationAddress', 'latitude', 'longitude', 'geohash', 'verified',
+          'inventory', 'stockUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.bankId == bankId
+        && isValidId(data.bankId)
+        && data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 140
+        && isValidPhone(data.phoneNumber)
+        && (!('licenseNumber' in data) || (data.licenseNumber is string && data.licenseNumber.size() <= 80))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && data.locationAddress is string && data.locationAddress.size() >= 2 && data.locationAddress.size() <= 220
+        && (data.latitude is float || data.latitude is int) && data.latitude >= -90 && data.latitude <= 90
+        && (data.longitude is float || data.longitude is int) && data.longitude >= -180 && data.longitude <= 180
+        && data.geohash is string && data.geohash.size() >= 4 && data.geohash.size() <= 16 && data.geohash.matches('^[0-9a-z]+$')
+        && data.verified is bool
+        && isValidInventory(data.inventory)
+        && data.stockUpdatedAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBloodBankUpdate(data) {
+      return data.keys().hasOnly([
+          'bankId', 'bankName', 'phoneNumber', 'licenseNumber', 'city',
+          'locationAddress', 'latitude', 'longitude', 'geohash', 'verified',
+          'inventory', 'stockUpdatedAt', 'createdAt', 'updatedAt', 'id', 'email'
+        ])
+        && (!('bankId' in data) || data.bankId is string)
+        && (!('bankName' in data) || (data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 140))
+        && (!('phoneNumber' in data) || isValidPhone(data.phoneNumber))
+        && (!('licenseNumber' in data) || (data.licenseNumber is string && data.licenseNumber.size() <= 80))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('locationAddress' in data) || (data.locationAddress is string && data.locationAddress.size() >= 2 && data.locationAddress.size() <= 220))
+        && (!('latitude' in data) || ((data.latitude is float || data.latitude is int) && data.latitude >= -90 && data.latitude <= 90))
+        && (!('longitude' in data) || ((data.longitude is float || data.longitude is int) && data.longitude >= -180 && data.longitude <= 180))
+        && (!('geohash' in data) || (data.geohash is string && data.geohash.size() >= 4 && data.geohash.size() <= 16 && data.geohash.matches('^[0-9a-z]+$')))
+        && (!('verified' in data) || data.verified is bool)
+        && (!('inventory' in data) || isValidInventory(data.inventory))
+        && (!('stockUpdatedAt' in data) || data.stockUpdatedAt is timestamp)
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidBloodOrder(data) {
+      return data.keys().hasAll([
+          'orderCode', 'orderType', 'status',
+          'buyerId', 'buyerName', 'buyerPhone', 'buyerBloodType',
+          'bloodBankId', 'bloodBankName', 'bloodBankPhone', 'bloodBankAddress',
+          'bloodTypeRequested', 'units', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderCode', 'receiptId', 'orderType', 'status',
+          'buyerId', 'buyerName', 'buyerPhone', 'buyerBloodType',
+          'bloodBankId', 'bloodBankName', 'bloodBankPhone', 'bloodBankAddress',
+          'bloodTypeRequested', 'units', 'unitPrice', 'totalPrice', 'expiresAt',
+          'replacementDonorName', 'replacementDonorBloodType', 'isSelfReplacementDonor',
+          'crossMatchConfirmed', 'doctorSlipNote', 'declineReason',
+          'buyerRole', 'buyerStockSynced', 'buyerStockSyncedAt',
+          'createdAt', 'updatedAt', 'completedAt'
+        ])
+        && isValidShortCode(data.orderCode)
+        && (!('receiptId' in data) || isValidReceiptId(data.receiptId))
+        && data.orderType in ['buy', 'exchange']
+        && data.status in ['reserved', 'pending_swap', 'completed', 'declined', 'expired', 'cancelled']
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() >= 2 && data.buyerName.size() <= 100
+        && isValidPhone(data.buyerPhone)
+        && isValidBloodType(data.buyerBloodType)
+        && isValidId(data.bloodBankId)
+        && data.bloodBankName is string && data.bloodBankName.size() >= 2 && data.bloodBankName.size() <= 140
+        && isValidPhone(data.bloodBankPhone)
+        && data.bloodBankAddress is string && data.bloodBankAddress.size() >= 2 && data.bloodBankAddress.size() <= 220
+        && isValidBloodType(data.bloodTypeRequested)
+        && data.units is int && data.units >= 1 && data.units <= 10
+        && (
+          data.orderType != 'buy' || (
+            'unitPrice' in data && data.unitPrice is int && data.unitPrice >= 0 && data.unitPrice <= 500000
+            && 'totalPrice' in data && data.totalPrice is int && data.totalPrice == data.unitPrice * data.units
+            && 'expiresAt' in data && data.expiresAt is timestamp
+          )
+        )
+        && (
+          data.orderType != 'exchange' || (
+            'replacementDonorName' in data && data.replacementDonorName is string
+            && data.replacementDonorName.size() >= 2 && data.replacementDonorName.size() <= 100
+            && 'replacementDonorBloodType' in data && isValidBloodType(data.replacementDonorBloodType)
+            && (!('isSelfReplacementDonor' in data) || data.isSelfReplacementDonor is bool)
+          )
+        )
+        && (!('crossMatchConfirmed' in data) || data.crossMatchConfirmed is bool)
+        && (!('doctorSlipNote' in data) || (data.doctorSlipNote is string && data.doctorSlipNote.size() <= 240))
+        && (!('declineReason' in data) || (data.declineReason is string && data.declineReason.size() >= 1 && data.declineReason.size() <= 200))
+        && (!('buyerRole' in data) || data.buyerRole in ['personal', 'blood_bank'])
+        && (!('buyerStockSynced' in data) || data.buyerStockSynced is bool)
+        && (!('buyerStockSyncedAt' in data) || data.buyerStockSyncedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('completedAt' in data) || data.completedAt is timestamp);
+    }
+
+    function isValidBloodBankTransaction(data) {
+      return data.keys().hasAll([
+          'txCode', 'bankId', 'direction', 'counterpartyType',
+          'counterpartyName', 'counterpartyPhone', 'settlementType',
+          'bloodType', 'units', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'txCode', 'receiptId', 'bankId', 'direction', 'counterpartyType', 'counterpartyBankId',
+          'counterpartyName', 'counterpartyPhone', 'settlementType',
+          'bloodType', 'units', 'unitPrice', 'totalPrice',
+          'exchangeBloodType', 'exchangeUnits', 'crossMatchConfirmed', 'note',
+          'donorCategory', 'replacementPatientName', 'donorCnic',
+          'donorAge', 'donorWeightKg', 'donorHemoglobin',
+          'lastDonationWindow', 'bagBatchId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidShortCode(data.txCode)
+        && (!('receiptId' in data) || isValidReceiptId(data.receiptId))
+        && isValidId(data.bankId)
+        && data.direction in ['buy', 'sell']
+        && data.counterpartyType in ['walk_in', 'blood_bank', 'walk_in_donor']
+        && (
+          (data.counterpartyType in ['walk_in', 'walk_in_donor'] && !('counterpartyBankId' in data)) ||
+          (data.counterpartyType == 'blood_bank' && 'counterpartyBankId' in data && isValidId(data.counterpartyBankId) && data.counterpartyBankId != data.bankId)
+        )
+        && (
+          data.counterpartyType != 'walk_in_donor' || (
+            data.direction == 'buy'
+            && data.settlementType == 'cash'
+            && data.units == 1
+            && data.unitPrice == 0
+            && data.totalPrice == 0
+            && 'donorCategory' in data && data.donorCategory in ['voluntary', 'replacement']
+            && (!('replacementPatientName' in data) || (data.replacementPatientName is string && data.replacementPatientName.size() <= 140))
+            && 'donorCnic' in data && data.donorCnic is string && data.donorCnic.size() >= 13 && data.donorCnic.size() <= 20 && data.donorCnic.matches('^[0-9]{5}-[0-9]{7}-[0-9]$')
+            && 'donorAge' in data && data.donorAge is int && data.donorAge >= 18 && data.donorAge <= 59
+            && 'donorWeightKg' in data && (data.donorWeightKg is int || data.donorWeightKg is float) && data.donorWeightKg >= 45 && data.donorWeightKg <= 300
+            && 'donorHemoglobin' in data && (data.donorHemoglobin is int || data.donorHemoglobin is float) && data.donorHemoglobin >= 12.5 && data.donorHemoglobin <= 25
+            && 'lastDonationWindow' in data && data.lastDonationWindow in ['first_time', '90_plus_days']
+            && 'bagBatchId' in data && data.bagBatchId is string && data.bagBatchId.size() >= 4 && data.bagBatchId.size() <= 40 && data.bagBatchId.matches('^[A-Za-z0-9\\-_]+$')
+          )
+        )
+        && data.counterpartyName is string && data.counterpartyName.size() >= 2 && data.counterpartyName.size() <= 140
+        && isValidPhone(data.counterpartyPhone)
+        && data.settlementType in ['cash', 'exchange']
+        && isValidBloodType(data.bloodType)
+        && data.units is int && data.units >= 1 && data.units <= 50
+        && (
+          (
+            data.settlementType == 'cash'
+            && 'unitPrice' in data && data.unitPrice is int && data.unitPrice >= 0 && data.unitPrice <= 500000
+            && 'totalPrice' in data && data.totalPrice is int && data.totalPrice == data.unitPrice * data.units
+            && !('exchangeBloodType' in data) && !('exchangeUnits' in data)
+          ) || (
+            data.settlementType == 'exchange'
+            && 'exchangeBloodType' in data && isValidBloodType(data.exchangeBloodType)
+            && 'exchangeUnits' in data && data.exchangeUnits is int && data.exchangeUnits == data.units
+            && !('unitPrice' in data) && !('totalPrice' in data)
+          )
+        )
+        && (!('crossMatchConfirmed' in data) || data.crossMatchConfirmed is bool)
+        && (!('note' in data) || (data.note is string && data.note.size() <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDonorCooldown(data, donorId) {
+      return data.keys().hasAll(['donorId', 'lastRequestId', 'requesterId', 'completedAt', 'cooldownUntil', 'updatedAt'])
+        && data.keys().hasOnly(['donorId', 'lastRequestId', 'requesterId', 'completedAt', 'cooldownUntil', 'updatedAt'])
+        && data.donorId == donorId
+        && isValidId(data.donorId)
+        && isValidId(data.lastRequestId)
+        && isValidId(data.requesterId)
+        && data.completedAt is timestamp
+        && data.cooldownUntil is timestamp
+        && data.updatedAt is timestamp
+        && data.cooldownUntil > request.time
+        && data.cooldownUntil <= request.time + duration.value(92, 'd');
+    }
+
+    function isValidDonorActivePledge(data, donorId) {
+      return data.keys().hasAll(['donorId', 'requestId', 'updatedAt'])
+        && data.keys().hasOnly(['donorId', 'requestId', 'updatedAt'])
+        && data.donorId == donorId
+        && isValidId(data.donorId)
+        && isValidId(data.requestId)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVerifiedHospital(data, hospitalId) {
+      return data.keys().hasAll(['hospitalId', 'hospitalName', 'verifiedBy', 'verifiedAt'])
+        && data.keys().hasOnly([
+          'hospitalId', 'hospitalName', 'verifiedBy', 'verifiedAt',
+          'city', 'licenseNumber', 'createdAt', 'updatedAt', 'verified'
+        ])
+        && data.hospitalId == hospitalId
+        && isValidId(data.hospitalId)
+        && data.hospitalName is string && data.hospitalName.size() >= 2 && data.hospitalName.size() <= 140
+        && isValidId(data.verifiedBy)
+        && data.verifiedAt is timestamp;
+    }
+
+    function isValidHospitalVerificationRequest(data, hospitalId) {
+      return data.keys().hasAll(['hospitalId', 'hospitalName', 'licenseNumber', 'city', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'hospitalId', 'hospitalName', 'licenseNumber', 'city',
+          'applicantName', 'applicantEmail', 'phoneNumber', 'bloodType',
+          'hospitalLocationAddress', 'hospitalLatitude', 'hospitalLongitude',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.hospitalId == hospitalId
+        && isValidId(data.hospitalId)
+        && data.hospitalName is string && data.hospitalName.size() >= 2 && data.hospitalName.size() <= 140
+        && data.licenseNumber is string && data.licenseNumber.size() >= 2 && data.licenseNumber.size() <= 80
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 100
+        && (!('applicantName' in data) || (data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 100))
+        && (!('applicantEmail' in data) || (data.applicantEmail is string && data.applicantEmail.size() >= 3 && data.applicantEmail.size() <= 254))
+        && (!('phoneNumber' in data) || isValidPhone(data.phoneNumber))
+        && (!('bloodType' in data) || isValidBloodType(data.bloodType))
+        && (!('hospitalLocationAddress' in data) || (data.hospitalLocationAddress is string && data.hospitalLocationAddress.size() <= 220))
+        && (!('hospitalLatitude' in data) || ((data.hospitalLatitude is float || data.hospitalLatitude is int) && data.hospitalLatitude >= -90 && data.hospitalLatitude <= 90))
+        && (!('hospitalLongitude' in data) || ((data.hospitalLongitude is float || data.hospitalLongitude is int) && data.hospitalLongitude >= -180 && data.hospitalLongitude <= 180))
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBloodRequest(data) {
+      return data.keys().hasAll([
+          'requesterId', 'requesterName', 'requesterRole', 'isVerifiedHospital',
+          'bloodTypeNeeded', 'unitsRequired', 'unitsRemaining', 'urgencyLevel',
+          'medicalReason', 'contactNumber', 'hospitalName', 'locationAddress',
+          'latitude', 'longitude', 'geohash', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requesterId', 'requesterName', 'requesterRole', 'isVerifiedHospital',
+          'bloodTypeNeeded', 'unitsRequired', 'unitsRemaining', 'unitsFulfilled', 'urgencyLevel',
+          'medicalReason', 'patientName', 'contactNumber', 'hospitalName', 'locationAddress',
+          'latitude', 'longitude', 'geohash', 'status', 'alertCode', 'arrivalNote',
+          'pledgedCount', 'scheduledFor', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.requesterId)
+        && data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 140
+        && data.requesterRole in ['personal', 'blood_bank', 'donor', 'hospital', 'requester']
+        && data.isVerifiedHospital is bool
+        && isValidBloodType(data.bloodTypeNeeded)
+        && data.unitsRequired is int && data.unitsRequired >= 1 && data.unitsRequired <= 20
+        && data.unitsRemaining is int && data.unitsRemaining >= 0 && data.unitsRemaining <= data.unitsRequired
+        && (!('unitsFulfilled' in data) || (data.unitsFulfilled is int && data.unitsFulfilled >= 0 && data.unitsFulfilled <= data.unitsRequired))
+        && data.urgencyLevel in ['Critical', 'Urgent', 'Scheduled']
+        && data.medicalReason is string && data.medicalReason.size() >= 3 && data.medicalReason.size() <= 500
+        && (!('patientName' in data) || (data.patientName is string && data.patientName.size() >= 2 && data.patientName.size() <= 100))
+        && isValidPhone(data.contactNumber)
+        && data.hospitalName is string && data.hospitalName.size() >= 2 && data.hospitalName.size() <= 140
+        && data.locationAddress is string && data.locationAddress.size() >= 2 && data.locationAddress.size() <= 220
+        && (data.latitude is float || data.latitude is int) && data.latitude >= -90 && data.latitude <= 90
+        && (data.longitude is float || data.longitude is int) && data.longitude >= -180 && data.longitude <= 180
+        && data.geohash is string && data.geohash.size() >= 4 && data.geohash.size() <= 16 && data.geohash.matches('^[0-9a-z]+$')
+        && data.status in ['active', 'fulfilled', 'cancelled']
+        && (!('alertCode' in data) || isValidShortCode(data.alertCode))
+        && (!('arrivalNote' in data) || (data.arrivalNote is string && data.arrivalNote.size() <= 160))
+        && (!('pledgedCount' in data) || (data.pledgedCount is int && data.pledgedCount >= 0 && data.pledgedCount <= 100))
+        && (!('scheduledFor' in data) || data.scheduledFor is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBloodPledge(data, requestId, donorId) {
+      return data.keys().hasAll([
+          'requestId', 'requesterId', 'donorId', 'donorName',
+          'donorPhone', 'donorBloodType', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'requesterId', 'donorId', 'donorName',
+          'donorPhone', 'donorBloodType', 'status', 'declineReason', 'matchCode', 'etaMinutes',
+          'arrivingAt', 'preScreenConfirmed', 'createdAt', 'updatedAt'
+        ])
+        && data.requestId == requestId
+        && data.donorId == donorId
+        && isValidId(data.requestId)
+        && isValidId(data.requesterId)
+        && isValidId(data.donorId)
+        && data.donorName is string && data.donorName.size() >= 2 && data.donorName.size() <= 100
+        && isValidPhone(data.donorPhone)
+        && isValidBloodType(data.donorBloodType)
+        && data.status in ['pledged', 'on_the_way', 'completed', 'cancelled', 'declined']
+        && (!('declineReason' in data) || (data.declineReason is string && data.declineReason.size() >= 1 && data.declineReason.size() <= 200))
+        && (!('matchCode' in data) || isValidShortCode(data.matchCode))
+        && (!('etaMinutes' in data) || (data.etaMinutes is int && data.etaMinutes >= 5 && data.etaMinutes <= 240))
+        && (!('arrivingAt' in data) || data.arrivingAt is timestamp)
+        && (!('preScreenConfirmed' in data) || data.preScreenConfirmed is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDonorPledgeMirror(data, requestId, donorId) {
+      return data.keys().hasAll([
+          'requestId', 'donorId', 'hospitalName', 'bloodTypeNeeded',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'donorId', 'hospitalName', 'bloodTypeNeeded',
+          'status', 'declineReason', 'matchCode', 'alertCode', 'etaMinutes', 'createdAt', 'updatedAt'
+        ])
+        && data.requestId == requestId
+        && data.donorId == donorId
+        && isValidId(data.requestId)
+        && isValidId(data.donorId)
+        && data.hospitalName is string && data.hospitalName.size() >= 2 && data.hospitalName.size() <= 140
+        && isValidBloodType(data.bloodTypeNeeded)
+        && data.status in ['pledged', 'on_the_way', 'completed', 'cancelled', 'declined']
+        && (!('declineReason' in data) || (data.declineReason is string && data.declineReason.size() >= 1 && data.declineReason.size() <= 200))
+        && (!('matchCode' in data) || isValidShortCode(data.matchCode))
+        && (!('alertCode' in data) || isValidShortCode(data.alertCode))
+        && (!('etaMinutes' in data) || (data.etaMinutes is int && data.etaMinutes >= 5 && data.etaMinutes <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDonorDeclinedRequest(data, requestId, donorId) {
+      return data.keys().hasAll([
+          'requestId', 'donorId', 'hospitalName', 'bloodTypeNeeded',
+          'reason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'donorId', 'hospitalName', 'bloodTypeNeeded',
+          'reason', 'isCustomReason', 'createdAt', 'updatedAt'
+        ])
+        && data.requestId == requestId
+        && data.donorId == donorId
+        && isValidId(data.requestId)
+        && isValidId(data.donorId)
+        && data.hospitalName is string && data.hospitalName.size() >= 2 && data.hospitalName.size() <= 140
+        && isValidBloodType(data.bloodTypeNeeded)
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200
+        && (!('isCustomReason' in data) || data.isCustomReason is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasActiveDonorPledge(userId) {
+      return exists(/databases/$(database)/documents/donor_active_pledges/$(userId))
+        && exists(/databases/$(database)/documents/blood_requests/$(get(/databases/$(database)/documents/donor_active_pledges/$(userId)).data.requestId))
+        && get(/databases/$(database)/documents/blood_requests/$(get(/databases/$(database)/documents/donor_active_pledges/$(userId)).data.requestId)).data.status == 'active'
+        && get(/databases/$(database)/documents/blood_requests/$(get(/databases/$(database)/documents/donor_active_pledges/$(userId)).data.requestId)).data.unitsRemaining > 0;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. User Profiles (PII Protected)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if (isSignedIn() || isAdmin())
+        && isValidId(userId)
+        && (
+          (
+            isAdmin()
+            && isValidUserProfile(incoming(), userId)
+            && (!('hospitalLatitude' in incoming()) || isValidPakistanLat(incoming().hospitalLatitude))
+            && (!('hospitalLongitude' in incoming()) || isValidPakistanLng(incoming().hospitalLongitude))
+            && incoming().role in ['personal', 'blood_bank', 'donor', 'hospital', 'requester']
+          ) || (
+            isOwner(userId)
+            && isValidUserProfile(incoming(), userId)
+            && (!('hospitalLatitude' in incoming()) || isValidPakistanLat(incoming().hospitalLatitude))
+            && (!('hospitalLongitude' in incoming()) || isValidPakistanLng(incoming().hospitalLongitude))
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isPersonalRoleValue(incoming().role)
+          )
+        );
+      allow update: if (isSignedIn() || isAdmin())
+        && (isOwner(userId) || isAdmin())
+        && isValidId(userId)
+        && (
+          isAdmin() || (
+            isValidUserProfile(incoming(), userId)
+            && incoming().uid == existing().uid
+            && (!('createdAt' in incoming()) || incoming().createdAt == existing().createdAt)
+            && incoming().updatedAt == request.time
+            && (!('hospitalLatitude' in incoming().diff(existing()).affectedKeys()) || !('hospitalLatitude' in incoming()) || isValidPakistanLat(incoming().hospitalLatitude))
+            && (!('hospitalLongitude' in incoming().diff(existing()).affectedKeys()) || !('hospitalLongitude' in incoming()) || isValidPakistanLng(incoming().hospitalLongitude))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'fullName', 'phoneNumber', 'bloodType', 'hospitalName',
+              'hospitalLocationAddress', 'hospitalLatitude', 'hospitalLongitude', 'hospitalLocationPromptSeen',
+              'isAlsoDonor', 'email', 'updatedAt'
+            ])
+            && (
+              (isBloodBankRoleValue(existing().role) && isBloodBankRoleValue(incoming().role)) ||
+              (isPersonalRoleValue(existing().role) && isPersonalRoleValue(incoming().role))
+            )
+            && !(incoming().bloodType != existing().bloodType && hasActiveDonorPledge(userId))
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Donor Pledge Mirror Subcollection
+      match /pledges/{requestId} {
+        allow get: if isValidId(userId) && isValidId(requestId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isVerifiedUser() && resource.data.donorId == request.auth.uid);
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(requestId)
+          && isValidDonorPledgeMirror(incoming(), requestId, userId)
+          && incoming().status in ['pledged', 'on_the_way']
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isPersonalRoleValue(get(/databases/$(database)/documents/users/$(userId)).data.role)
+          && existsAfter(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(userId));
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(requestId)
+          && isValidDonorPledgeMirror(incoming(), requestId, userId)
+          && incoming().requestId == existing().requestId
+          && incoming().donorId == existing().donorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              existing().status in ['pledged', 'on_the_way']
+              && isOwner(userId)
+              && incoming().status == 'on_the_way'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'etaMinutes', 'updatedAt'])
+              && getAfter(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(userId)).data.status == 'on_the_way'
+            ) ||
+            (
+              existing().status in ['pledged', 'on_the_way']
+              && isOwner(userId)
+              && incoming().status == 'cancelled'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            (
+              existing().status in ['pledged', 'on_the_way']
+              && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.requesterId == request.auth.uid
+              && incoming().status == 'completed'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            (
+              existing().status in ['pledged', 'on_the_way']
+              && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.requesterId == request.auth.uid
+              && incoming().status == 'declined'
+              && ('declineReason' in incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'declineReason', 'updatedAt'])
+              && getAfter(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(userId)).data.status == 'declined'
+            ) ||
+            (
+              existing().status == 'cancelled'
+              && isOwner(userId)
+              && incoming().status in ['pledged', 'on_the_way']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchCode', 'alertCode', 'etaMinutes', 'updatedAt'])
+              && isPersonalRoleValue(get(/databases/$(database)/documents/users/$(userId)).data.role)
+              && getAfter(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(userId)).data.status in ['pledged', 'on_the_way']
+            )
+          );
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(requestId);
+      }
+
+      // Donor Declined Requests Subcollection
+      match /declines/{requestId} {
+        allow get: if isValidId(userId) && isValidId(requestId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() || (isVerifiedUser() && resource.data.donorId == request.auth.uid);
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(requestId)
+          && isValidDonorDeclinedRequest(incoming(), requestId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isPersonalRoleValue(get(/databases/$(database)/documents/users/$(userId)).data.role)
+          && exists(/databases/$(database)/documents/blood_requests/$(requestId));
+        allow update: if isVerifiedUser()
+          && (isOwner(userId) || isAdmin())
+          && isValidId(userId)
+          && isValidId(requestId)
+          && isValidDonorDeclinedRequest(incoming(), requestId, userId)
+          && incoming().requestId == existing().requestId
+          && incoming().donorId == existing().donorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'isCustomReason', 'updatedAt']);
+        allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(requestId);
+      }
+    }
+
+    // 1b. Blood Banks Directory & Live Inventory
+    match /blood_banks/{bankId} {
+      allow get: if (isSignedIn() || isAdmin()) && isValidId(bankId);
+      allow list: if isAdmin() || (isSignedIn() && (
+        resource.data.verified == true ||
+        resource.data.bankId == request.auth.uid
+      ));
+      allow create: if (isVerifiedUser() || isAdmin())
+        && isValidId(bankId)
+        && (
+          (
+            isAdmin()
+            && isValidBloodBank(incoming(), bankId)
+            && isValidPakistanLat(incoming().latitude)
+            && isValidPakistanLng(incoming().longitude)
+          ) || (
+            isOwner(bankId)
+            && isValidBloodBank(incoming(), bankId)
+            && isValidPakistanLat(incoming().latitude)
+            && isValidPakistanLng(incoming().longitude)
+            && incoming().verified == true
+            && incoming().stockUpdatedAt == request.time
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
+      allow update: if (isVerifiedUser() || isAdmin())
+        && isValidId(bankId)
+        && (
+          isAdmin() || (
+            isValidBloodBankUpdate(incoming())
+            && (!('bankId' in incoming()) || incoming().bankId == existing().bankId)
+            && (!('createdAt' in incoming()) || incoming().createdAt == existing().createdAt)
+            && incoming().updatedAt == request.time
+            && (!('latitude' in incoming().diff(existing()).affectedKeys()) || isValidPakistanLat(incoming().latitude))
+            && (!('longitude' in incoming().diff(existing()).affectedKeys()) || isValidPakistanLng(incoming().longitude))
+            && isOwner(bankId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'bankName', 'phoneNumber', 'licenseNumber', 'city',
+              'locationAddress', 'latitude', 'longitude', 'geohash',
+              'inventory', 'stockUpdatedAt', 'updatedAt', 'verified'
+            ])
+            && (!('inventory' in incoming().diff(existing()).affectedKeys()) || !('stockUpdatedAt' in incoming()) || incoming().stockUpdatedAt == request.time)
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bankId);
+    }
+
+    // 1c. Direct Blood Bank Buy & Exchange Orders
+    match /blood_orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (isVerifiedUser() && (existing().buyerId == request.auth.uid || existing().bloodBankId == request.auth.uid))
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && (
+        resource.data.buyerId == request.auth.uid ||
+        resource.data.bloodBankId == request.auth.uid
+      ));
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidBloodOrder(incoming())
+        && incoming().buyerId == request.auth.uid
+        && incoming().buyerId != incoming().bloodBankId
+        && (
+          isPersonalRoleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role) ||
+          (
+            isBloodBankRoleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role)
+            && exists(/databases/$(database)/documents/blood_banks/$(request.auth.uid))
+            && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.verified == true
+          )
+        )
+        && (
+          !('buyerRole' in incoming()) ||
+          (incoming().buyerRole == 'personal' && isPersonalRoleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role)) ||
+          (incoming().buyerRole == 'blood_bank' && isBloodBankRoleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role))
+        )
+        && !('buyerStockSynced' in incoming())
+        && !('buyerStockSyncedAt' in incoming())
+        && exists(/databases/$(database)/documents/blood_banks/$(incoming().bloodBankId))
+        && get(/databases/$(database)/documents/blood_banks/$(incoming().bloodBankId)).data.verified == true
+        && get(/databases/$(database)/documents/blood_banks/$(incoming().bloodBankId)).data.inventory[incoming().bloodTypeRequested].units >= incoming().units
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('completedAt' in incoming())
+        && !('declineReason' in incoming())
+        && (
+          (
+            incoming().orderType == 'buy'
+            && incoming().status == 'reserved'
+            && incoming().unitPrice == get(/databases/$(database)/documents/blood_banks/$(incoming().bloodBankId)).data.inventory[incoming().bloodTypeRequested].pricePerUnit
+            && incoming().expiresAt > request.time
+            && incoming().expiresAt <= request.time + duration.value(135, 'm')
+          ) ||
+          (
+            incoming().orderType == 'exchange'
+            && incoming().status == 'pending_swap'
+            && get(/databases/$(database)/documents/blood_banks/$(incoming().bloodBankId)).data.inventory[incoming().bloodTypeRequested].exchangeAllowed == true
+          )
+        );
+      allow update: if (isVerifiedUser() || isAdmin())
+        && isValidId(orderId)
+        && isValidBloodOrder(incoming())
+        && incoming().orderCode == existing().orderCode
+        && (!('receiptId' in existing()) || ('receiptId' in incoming() && incoming().receiptId == existing().receiptId))
+        && incoming().orderType == existing().orderType
+        && incoming().buyerId == existing().buyerId
+        && incoming().bloodBankId == existing().bloodBankId
+        && incoming().bloodTypeRequested == existing().bloodTypeRequested
+        && incoming().units == existing().units
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            // Buyer cancels an active order
+            existing().buyerId == request.auth.uid
+            && existing().status in ['reserved', 'pending_swap']
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            // Buyer or Blood Bank marks overdue buy reservation expired
+            (existing().buyerId == request.auth.uid || existing().bloodBankId == request.auth.uid)
+            && existing().orderType == 'buy'
+            && existing().status == 'reserved'
+            && existing().expiresAt <= request.time
+            && incoming().status == 'expired'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            // Blood Bank declines an active order with a reason
+            existing().bloodBankId == request.auth.uid
+            && existing().status in ['reserved', 'pending_swap']
+            && incoming().status == 'declined'
+            && ('declineReason' in incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'declineReason', 'updatedAt'])
+          ) ||
+          (
+            // Blood Bank completes a reserved Buy order & atomically deducts live stock
+            existing().bloodBankId == request.auth.uid
+            && existing().orderType == 'buy'
+            && existing().status == 'reserved'
+            && existing().expiresAt > request.time
+            && incoming().status == 'completed'
+            && incoming().completedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt', 'receiptId'])
+            && get(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().bloodTypeRequested].units >= existing().units
+            && getAfter(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().bloodTypeRequested].units ==
+               get(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().bloodTypeRequested].units - existing().units
+          ) ||
+          (
+            // Blood Bank completes an Exchange swap & atomically deducts requested units + adds replacement units
+            existing().bloodBankId == request.auth.uid
+            && existing().orderType == 'exchange'
+            && existing().status == 'pending_swap'
+            && incoming().status == 'completed'
+            && incoming().completedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt', 'receiptId'])
+            && get(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().bloodTypeRequested].units >= existing().units
+            && (
+              (
+                existing().replacementDonorBloodType == existing().bloodTypeRequested
+                && getAfter(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().bloodTypeRequested].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().bloodTypeRequested].units
+              ) ||
+              (
+                existing().replacementDonorBloodType != existing().bloodTypeRequested
+                && getAfter(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().bloodTypeRequested].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().bloodTypeRequested].units - existing().units
+                && getAfter(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().replacementDonorBloodType].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(existing().bloodBankId)).data.inventory[existing().replacementDonorBloodType].units + existing().units
+              )
+            )
+          ) ||
+          (
+            // Buying Blood Bank receives completed inter-bank order & atomically updates its own stock
+            existing().buyerId == request.auth.uid
+            && existing().status == 'completed'
+            && (!('buyerStockSynced' in existing()) || existing().buyerStockSynced != true)
+            && isBloodBankRoleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role)
+            && exists(/databases/$(database)/documents/blood_banks/$(existing().buyerId))
+            && incoming().buyerStockSynced == true
+            && incoming().buyerStockSyncedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['buyerStockSynced', 'buyerStockSyncedAt', 'updatedAt'])
+            && (
+              (
+                existing().orderType == 'buy'
+                && get(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().bloodTypeRequested].units + existing().units <= 999
+                && getAfter(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().bloodTypeRequested].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().bloodTypeRequested].units + existing().units
+              ) ||
+              (
+                existing().orderType == 'exchange'
+                && (
+                  (
+                    existing().replacementDonorBloodType == existing().bloodTypeRequested
+                    && getAfter(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().bloodTypeRequested].units ==
+                       get(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().bloodTypeRequested].units
+                  ) ||
+                  (
+                    existing().replacementDonorBloodType != existing().bloodTypeRequested
+                    && get(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().bloodTypeRequested].units + existing().units <= 999
+                    && get(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().replacementDonorBloodType].units >= existing().units
+                    && getAfter(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().bloodTypeRequested].units ==
+                       get(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().bloodTypeRequested].units + existing().units
+                    && getAfter(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().replacementDonorBloodType].units ==
+                       get(/databases/$(database)/documents/blood_banks/$(existing().buyerId)).data.inventory[existing().replacementDonorBloodType].units - existing().units
+                  )
+                )
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // 1d. Direct Blood Bank Counter & Inter-Bank Trade Ledger
+    match /blood_bank_transactions/{txId} {
+      allow get: if isValidId(txId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().bankId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.bankId == request.auth.uid);
+      allow create: if isVerifiedUser()
+        && isValidId(txId)
+        && isValidBloodBankTransaction(incoming())
+        && incoming().bankId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isBloodBankRoleValue(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role)
+        && exists(/databases/$(database)/documents/blood_banks/$(request.auth.uid))
+        && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.verified == true
+        && (
+          incoming().counterpartyType != 'blood_bank' || (
+            exists(/databases/$(database)/documents/blood_banks/$(incoming().counterpartyBankId))
+            && get(/databases/$(database)/documents/blood_banks/$(incoming().counterpartyBankId)).data.verified == true
+          )
+        )
+        && (
+          (
+            incoming().direction == 'sell'
+            && incoming().settlementType == 'cash'
+            && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units >= incoming().units
+            && getAfter(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units ==
+               get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units - incoming().units
+          ) ||
+          (
+            incoming().direction == 'buy'
+            && incoming().settlementType == 'cash'
+            && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units + incoming().units <= 999
+            && getAfter(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units ==
+               get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units + incoming().units
+          ) ||
+          (
+            incoming().direction == 'sell'
+            && incoming().settlementType == 'exchange'
+            && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units >= incoming().units
+            && (
+              (
+                incoming().exchangeBloodType == incoming().bloodType
+                && getAfter(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units
+              ) ||
+              (
+                incoming().exchangeBloodType != incoming().bloodType
+                && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().exchangeBloodType].units + incoming().units <= 999
+                && getAfter(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units - incoming().units
+                && getAfter(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().exchangeBloodType].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().exchangeBloodType].units + incoming().units
+              )
+            )
+          ) ||
+          (
+            incoming().direction == 'buy'
+            && incoming().settlementType == 'exchange'
+            && (
+              (
+                incoming().exchangeBloodType == incoming().bloodType
+                && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units >= incoming().units
+                && getAfter(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units
+              ) ||
+              (
+                incoming().exchangeBloodType != incoming().bloodType
+                && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().exchangeBloodType].units >= incoming().units
+                && get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units + incoming().units <= 999
+                && getAfter(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().bloodType].units + incoming().units
+                && getAfter(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().exchangeBloodType].units ==
+                   get(/databases/$(database)/documents/blood_banks/$(request.auth.uid)).data.inventory[incoming().exchangeBloodType].units - incoming().units
+              )
+            )
+          )
+        );
+      allow update: if isAdmin() && isValidId(txId);
+      allow delete: if isAdmin() && isValidId(txId);
+    }
+
+    // 2. Donor 90-Day Cooldowns
+    match /donor_cooldowns/{donorId} {
+      allow get: if isValidId(donorId) && (isOwner(donorId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isVerifiedUser()
+        && isValidId(donorId)
+        && isValidDonorCooldown(incoming(), donorId)
+        && incoming().completedAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().requesterId == request.auth.uid
+            && get(/databases/$(database)/documents/blood_requests/$(incoming().lastRequestId)).data.requesterId == request.auth.uid
+            && get(/databases/$(database)/documents/blood_requests/$(incoming().lastRequestId)/pledges/$(donorId)).data.status in ['pledged', 'on_the_way']
+            && getAfter(/databases/$(database)/documents/blood_requests/$(incoming().lastRequestId)/pledges/$(donorId)).data.status == 'completed'
+          )
+        );
+      allow delete: if isAdmin() && isValidId(donorId);
+    }
+
+    // 2b. Donor Single Active Pledge Lock
+    match /donor_active_pledges/{donorId} {
+      allow get: if isValidId(donorId) && (
+        isOwner(donorId) ||
+        isAdmin() ||
+        (
+          isVerifiedUser() && (
+            resource == null ||
+            (
+              exists(/databases/$(database)/documents/blood_requests/$(resource.data.requestId)) &&
+              get(/databases/$(database)/documents/blood_requests/$(resource.data.requestId)).data.requesterId == request.auth.uid
+            )
+          )
+        )
+      );
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isOwner(donorId)
+        && isValidId(donorId)
+        && isValidDonorActivePledge(incoming(), donorId)
+        && incoming().updatedAt == request.time
+        && isPersonalRoleValue(get(/databases/$(database)/documents/users/$(donorId)).data.role)
+        && exists(/databases/$(database)/documents/blood_requests/$(incoming().requestId))
+        && get(/databases/$(database)/documents/blood_requests/$(incoming().requestId)).data.requesterId != request.auth.uid
+        && (!exists(/databases/$(database)/documents/donor_cooldowns/$(donorId)) || get(/databases/$(database)/documents/donor_cooldowns/$(donorId)).data.cooldownUntil <= request.time)
+        && existsAfter(/databases/$(database)/documents/blood_requests/$(incoming().requestId)/pledges/$(donorId))
+        && getAfter(/databases/$(database)/documents/blood_requests/$(incoming().requestId)/pledges/$(donorId)).data.status in ['pledged', 'on_the_way'];
+      allow update: if isVerifiedUser()
+        && isOwner(donorId)
+        && isValidId(donorId)
+        && isValidDonorActivePledge(incoming(), donorId)
+        && incoming().donorId == existing().donorId
+        && incoming().updatedAt == request.time
+        && isPersonalRoleValue(get(/databases/$(database)/documents/users/$(donorId)).data.role)
+        && exists(/databases/$(database)/documents/blood_requests/$(incoming().requestId))
+        && get(/databases/$(database)/documents/blood_requests/$(incoming().requestId)).data.requesterId != request.auth.uid
+        && (!exists(/databases/$(database)/documents/donor_cooldowns/$(donorId)) || get(/databases/$(database)/documents/donor_cooldowns/$(donorId)).data.cooldownUntil <= request.time)
+        && (
+          !exists(/databases/$(database)/documents/blood_requests/$(existing().requestId)) ||
+          get(/databases/$(database)/documents/blood_requests/$(existing().requestId)).data.status != 'active' ||
+          get(/databases/$(database)/documents/blood_requests/$(existing().requestId)).data.unitsRemaining <= 0 ||
+          !exists(/databases/$(database)/documents/blood_requests/$(existing().requestId)/pledges/$(donorId)) ||
+          get(/databases/$(database)/documents/blood_requests/$(existing().requestId)/pledges/$(donorId)).data.status in ['completed', 'cancelled', 'declined']
+        )
+        && existsAfter(/databases/$(database)/documents/blood_requests/$(incoming().requestId)/pledges/$(donorId))
+        && getAfter(/databases/$(database)/documents/blood_requests/$(incoming().requestId)/pledges/$(donorId)).data.status in ['pledged', 'on_the_way'];
+      allow delete: if isValidId(donorId) && (
+        isAdmin() ||
+        (
+          isVerifiedUser()
+          && isOwner(donorId)
+          && resource != null
+          && (
+            !exists(/databases/$(database)/documents/blood_requests/$(existing().requestId)) ||
+            get(/databases/$(database)/documents/blood_requests/$(existing().requestId)).data.status != 'active' ||
+            get(/databases/$(database)/documents/blood_requests/$(existing().requestId)).data.unitsRemaining <= 0 ||
+            !exists(/databases/$(database)/documents/blood_requests/$(existing().requestId)/pledges/$(donorId)) ||
+            getAfter(/databases/$(database)/documents/blood_requests/$(existing().requestId)/pledges/$(donorId)).data.status == 'cancelled'
+          )
+        ) ||
+        (
+          isVerifiedUser()
+          && resource != null
+          && exists(/databases/$(database)/documents/blood_requests/$(existing().requestId))
+          && get(/databases/$(database)/documents/blood_requests/$(existing().requestId)).data.requesterId == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/blood_requests/$(existing().requestId)/pledges/$(donorId))
+          && getAfter(/databases/$(database)/documents/blood_requests/$(existing().requestId)/pledges/$(donorId)).data.status in ['completed', 'declined']
+        )
+      );
+    }
+
+    // 3. Verified Hospitals / Blood Banks Registry
+    match /verified_hospitals/{hospitalId} {
+      allow get: if (isSignedIn() || isAdmin()) && isValidId(hospitalId);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.hospitalId == request.auth.uid);
+      allow create, update: if isAdmin()
+        && isValidId(hospitalId)
+        && isValidVerifiedHospital(incoming(), hospitalId)
+        && incoming().verifiedBy == request.auth.uid
+        && incoming().verifiedAt == request.time;
+      allow delete: if isAdmin() && isValidId(hospitalId);
+    }
+
+    // 4. Blood Bank / Hospital Verification Requests
+    match /hospital_verification_requests/{hospitalId} {
+      allow get: if isValidId(hospitalId) && (isOwner(hospitalId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.hospitalId == request.auth.uid);
+      allow create: if (isSignedIn() || isAdmin())
+        && isValidId(hospitalId)
+        && (
+          (
+            isAdmin()
+            && incoming().status in ['approved', 'rejected']
+          ) || (
+            isOwner(hospitalId)
+            && isValidHospitalVerificationRequest(incoming(), hospitalId)
+            && (!('hospitalLatitude' in incoming()) || isValidPakistanLat(incoming().hospitalLatitude))
+            && (!('hospitalLongitude' in incoming()) || isValidPakistanLng(incoming().hospitalLongitude))
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && incoming().status == 'pending'
+            && (
+              !exists(/databases/$(database)/documents/users/$(hospitalId)) ||
+              isBloodBankRoleValue(get(/databases/$(database)/documents/users/$(hospitalId)).data.role)
+            )
+          )
+        );
+      allow update: if isAdmin()
+        && isValidId(hospitalId);
+      allow delete: if isAdmin() && isValidId(hospitalId);
+    }
+
+    // 5. Blood Requests & Pledges Subcollection
+    match /blood_requests/{requestId} {
+      allow get: if (isVerifiedUser() || isAdmin()) && isValidId(requestId);
+      allow list: if isAdmin() || (isVerifiedUser() && (
+        resource.data.status == 'active' ||
+        resource.data.requesterId == request.auth.uid
+      ));
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidBloodRequest(incoming())
+        && isValidPakistanLat(incoming().latitude)
+        && isValidPakistanLng(incoming().longitude)
+        && incoming().requesterId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().unitsRemaining == incoming().unitsRequired
+        && (!('unitsFulfilled' in incoming()) || incoming().unitsFulfilled == 0)
+        && (!('pledgedCount' in incoming()) || incoming().pledgedCount == 0)
+        && incoming().isVerifiedHospital == exists(/databases/$(database)/documents/verified_hospitals/$(request.auth.uid))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['personal', 'blood_bank', 'donor', 'hospital', 'requester'];
+      allow update: if (isVerifiedUser() || isAdmin())
+        && isValidId(requestId)
+        && (
+          isAdmin() || (
+            isValidBloodRequest(incoming())
+            && incoming().requesterId == existing().requesterId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+            existing().status == 'active'
+            && existing().requesterId == request.auth.uid
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['unitsRemaining', 'unitsFulfilled', 'status', 'pledgedCount', 'updatedAt'])
+                && incoming().unitsRemaining < existing().unitsRemaining
+                && ((incoming().unitsRemaining == 0 && incoming().status == 'fulfilled') || (incoming().unitsRemaining > 0 && incoming().status == 'active'))
+                && (!('unitsFulfilled' in incoming()) || incoming().unitsFulfilled == (('unitsFulfilled' in existing() ? existing().unitsFulfilled : (existing().unitsRequired - existing().unitsRemaining)) + 1))
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['pledgedCount', 'updatedAt'])
+                && incoming().status == 'active'
+                && incoming().pledgedCount == (('pledgedCount' in existing() && existing().pledgedCount > 0) ? existing().pledgedCount - 1 : 0)
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['unitsRemaining', 'unitsFulfilled', 'status', 'pledgedCount', 'updatedAt'])
+                && ((incoming().unitsRemaining == 0 && incoming().status == 'fulfilled') || incoming().status == 'cancelled')
+                && (!('pledgedCount' in incoming()) || incoming().pledgedCount == 0)
+                && (!('unitsFulfilled' in incoming()) || incoming().unitsFulfilled == ('unitsFulfilled' in existing() ? existing().unitsFulfilled : (existing().unitsRequired - existing().unitsRemaining)))
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'pledgedCount', 'updatedAt'])
+                && incoming().status == 'cancelled'
+                && (!('pledgedCount' in incoming()) || incoming().pledgedCount == 0)
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'unitsRequired', 'unitsRemaining', 'urgencyLevel', 'scheduledFor',
+                  'medicalReason', 'patientName', 'contactNumber', 'hospitalName', 'locationAddress', 'arrivalNote', 'updatedAt'
+                ])
+                && incoming().status == 'active'
+                && incoming().unitsRemaining >= 1
+                && incoming().unitsRequired >= ('unitsFulfilled' in existing() ? existing().unitsFulfilled : (existing().unitsRequired - existing().unitsRemaining)) + 1
+                && incoming().unitsRemaining == incoming().unitsRequired - ('unitsFulfilled' in existing() ? existing().unitsFulfilled : (existing().unitsRequired - existing().unitsRemaining))
+                && (incoming().urgencyLevel != 'Scheduled' || 'scheduledFor' in incoming())
+              )
+            )
+          ) ||
+          (
+            existing().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['pledgedCount', 'updatedAt'])
+            && (
+              (
+                (!exists(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(request.auth.uid)) ||
+                  get(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(request.auth.uid)).data.status == 'cancelled')
+                && getAfter(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(request.auth.uid)).data.status in ['pledged', 'on_the_way']
+                && incoming().pledgedCount == (('pledgedCount' in existing() ? existing().pledgedCount : 0) + 1)
+              ) ||
+              (
+                exists(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(request.auth.uid))
+                && get(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(request.auth.uid)).data.status in ['pledged', 'on_the_way']
+                && getAfter(/databases/$(database)/documents/blood_requests/$(requestId)/pledges/$(request.auth.uid)).data.status == 'cancelled'
+                && incoming().pledgedCount == (('pledgedCount' in existing() && existing().pledgedCount > 0) ? existing().pledgedCount - 1 : 0)
+              )
+            )
+          )
+        ));
+      allow delete: if isAdmin() && isValidId(requestId);
+
+      // Pledges Subcollection under each Blood Request
+      match /pledges/{donorId} {
+        allow get: if (isVerifiedUser() || isAdmin())
+          && isValidId(requestId)
+          && isValidId(donorId)
+          && (
+            isOwner(donorId) ||
+            get(/databases/$(database)/documents/blood_requests/$(requestId)).data.requesterId == request.auth.uid ||
+            isAdmin()
+          );
+        allow list: if isAdmin() || (isVerifiedUser() && (
+          resource.data.donorId == request.auth.uid ||
+          resource.data.requesterId == request.auth.uid
+        ));
+        allow create: if isVerifiedUser()
+          && isOwner(donorId)
+          && isValidId(requestId)
+          && isValidId(donorId)
+          && isValidBloodPledge(incoming(), requestId, donorId)
+          && incoming().status in ['pledged', 'on_the_way']
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.status == 'active'
+          && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.unitsRemaining > 0
+          && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.requesterId == incoming().requesterId
+          && incoming().requesterId != donorId
+          && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.requesterId != request.auth.uid
+          && isPersonalRoleValue(get(/databases/$(database)/documents/users/$(donorId)).data.role)
+          && (!exists(/databases/$(database)/documents/donor_cooldowns/$(donorId)) || get(/databases/$(database)/documents/donor_cooldowns/$(donorId)).data.cooldownUntil <= request.time)
+          && existsAfter(/databases/$(database)/documents/users/$(donorId)/pledges/$(requestId))
+          && existsAfter(/databases/$(database)/documents/donor_active_pledges/$(donorId))
+          && getAfter(/databases/$(database)/documents/donor_active_pledges/$(donorId)).data.requestId == requestId;
+        allow update: if isVerifiedUser()
+          && isValidId(requestId)
+          && isValidId(donorId)
+          && isValidBloodPledge(incoming(), requestId, donorId)
+          && incoming().requestId == existing().requestId
+          && incoming().requesterId == existing().requesterId
+          && incoming().donorId == existing().donorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              existing().status in ['pledged', 'on_the_way']
+              && (
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                  && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.requesterId == request.auth.uid
+                  && incoming().status == 'completed'
+                  && existsAfter(/databases/$(database)/documents/donor_cooldowns/$(donorId))
+                  && getAfter(/databases/$(database)/documents/users/$(donorId)/pledges/$(requestId)).data.status == 'completed'
+                ) ||
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'declineReason', 'updatedAt'])
+                  && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.requesterId == request.auth.uid
+                  && incoming().status == 'declined'
+                  && ('declineReason' in incoming())
+                  && getAfter(/databases/$(database)/documents/users/$(donorId)/pledges/$(requestId)).data.status == 'declined'
+                ) ||
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'etaMinutes', 'arrivingAt', 'updatedAt'])
+                  && isOwner(donorId)
+                  && incoming().status == 'on_the_way'
+                  && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.status == 'active'
+                  && getAfter(/databases/$(database)/documents/users/$(donorId)/pledges/$(requestId)).data.status == 'on_the_way'
+                ) ||
+                (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                  && isOwner(donorId)
+                  && incoming().status == 'cancelled'
+                  && getAfter(/databases/$(database)/documents/users/$(donorId)/pledges/$(requestId)).data.status == 'cancelled'
+                )
+              )
+            ) ||
+            (
+              existing().status == 'cancelled'
+              && isOwner(donorId)
+              && existing().requesterId != donorId
+              && incoming().status in ['pledged', 'on_the_way']
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'donorName', 'donorPhone', 'donorBloodType', 'matchCode',
+                'etaMinutes', 'arrivingAt', 'preScreenConfirmed', 'status', 'updatedAt'
+              ])
+              && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.status == 'active'
+              && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.unitsRemaining > 0
+              && get(/databases/$(database)/documents/blood_requests/$(requestId)).data.requesterId != request.auth.uid
+              && isPersonalRoleValue(get(/databases/$(database)/documents/users/$(donorId)).data.role)
+              && (!exists(/databases/$(database)/documents/donor_cooldowns/$(donorId)) || get(/databases/$(database)/documents/donor_cooldowns/$(donorId)).data.cooldownUntil <= request.time)
+              && getAfter(/databases/$(database)/documents/users/$(donorId)/pledges/$(requestId)).data.status in ['pledged', 'on_the_way']
+              && existsAfter(/databases/$(database)/documents/donor_active_pledges/$(donorId))
+              && getAfter(/databases/$(database)/documents/donor_active_pledges/$(donorId)).data.requestId == requestId
+            )
+          );
+        allow delete: if isAdmin() && isValidId(requestId) && isValidId(donorId);
+      }
+    }
+
+    // 6. Admins Collection
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

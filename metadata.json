@@ -1,0 +1,6 @@
+{
+  "name": "Lifeline Radar",
+  "description": "Real-time emergency blood donation radar connecting hospitals, clinics, and patients with compatible nearby donors.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
